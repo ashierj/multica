@@ -1,164 +1,163 @@
 # Repository Instructions
 
-This codebase is yours: what it's for and how it's built are your call, and you'll keep building on it.
-
-Multica is a task management platform where people and agents collaborate on issues. These instructions apply to all coding agents working in this repository.
+Multica is a task management platform where people and agents collaborate on issues.
 
 ## Scope and Reading Order
 
-- Before changing `apps/mobile/`, also read [apps/mobile/AGENTS.md](apps/mobile/AGENTS.md), even if your tool does not load nested instructions automatically. Platform-specific sections below apply only to the named platform.
-- For naming, translations, or Chinese UI/docs copy, read [conventions.mdx](apps/docs/content/docs/developers/conventions.mdx) and [conventions.zh.mdx](apps/docs/content/docs/developers/conventions.zh.mdx).
-- Maintain shared rules here and mobile-specific rules in the mobile file. `CLAUDE.md` files only import them. Update instructions in the same change that alters the referenced workflow or boundary; do not add incident timelines, dependency version lists, or duplicate rules.
+| When working on | Read |
+| --- | --- |
+| Any change | [Development and Verification](#development-and-verification) and [Change and Delivery Rules](#change-and-delivery-rules) |
+| Shared code or package dependencies | [Package boundaries](#sharing-rules-and-package-boundaries) |
+| Web or desktop UI | [State Rules](#state-rules) and [Web and Desktop](#web-and-desktop) |
+| API or backend | [API Compatibility](#api-compatibility) and [Backend](#backend) |
+| Mobile | [Mobile instructions](apps/mobile/AGENTS.md), even when your tool does not load nested instructions |
+| Naming, translation, or Chinese UI/docs copy | [Developer conventions](apps/docs/content/docs/developers/conventions.mdx) and [Chinese developer conventions](apps/docs/content/docs/developers/conventions.zh.mdx) |
+
+Keep shared rules here and mobile-specific rules in the mobile guide. `CLAUDE.md` files only import the guides. Update the guide when its workflow or boundary changes. Keep incident timelines, dependency versions, and duplicate rules out of the guides.
+
+## Development and Verification
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for setup and worktrees. Get current commands and versions from `Makefile`, workspace `package.json` files, and `pnpm-workspace.yaml`.
+
+- Manage the checkout with `make up`, `make status`, and `make down`. `make down` preserves data. `make destroy` removes the environment and its data.
+- Worktrees share PostgreSQL and use isolated databases and ports. Use the environment scripts and `.env.worktree`. Do not copy the main checkout's `.env` or manually create a database.
+- Regenerate sqlc with `make sqlc` after SQL changes.
+- Start with the narrowest useful check and broaden as risk warrants. Report checks run and skipped.
+
+Run these from the repository root.
+
+| Scope | Checks |
+| --- | --- |
+| Frontend excluding mobile | `pnpm typecheck`, `pnpm lint`, `pnpm test` |
+| `.github/` or `scripts/` | `pnpm test:scripts` covers `scripts/**/*.test.mjs`, including CI path selection and gates. For a changed shell script, also run `bash scripts/<name>.test.sh`. |
+| Go backend | `make test` |
+| End-to-end | `pnpm exec playwright test` |
+| Combined web/backend | `make check` |
+| Mobile | [Mobile verification](apps/mobile/AGENTS.md#verification) |
+| Documentation only | Check links and references, run `git diff --check`, and report that code tests were skipped. |
+
+## Change and Delivery Rules
+
+- Keep changes scoped and reuse existing patterns. Before adding complexity for a speculative race or security edge case, explain the concrete failure mode, likelihood, and complexity cost and get the user's buy-in.
+- Add internal compatibility shims, dual writes, fallback paths, or legacy adapters only when requested. Preserve [API response compatibility](#api-compatibility).
+- Express behavior through names, types, and tests. Use English comments for non-obvious rationale or constraints. Remove superseded plans and incident narratives and preserve tool directives and mixed-version contracts.
+- Use atomic conventional commits and the [PR template](.github/PULL_REQUEST_TEMPLATE.md). Follow the [pull request requirements](CONTRIBUTING.md#pull-request-requirements), including screenshots or a recording for UI or interaction changes. See [Public Repository Writing](#public-repository-writing) before publishing.
+- Follow the [release guide](.github/RELEASING.md) for releases. Default to a patch bump unless specified otherwise.
+
+### Product Documentation and Routes
+
+- For changes to user-visible behavior, settings, defaults, shortcuts, or entry points, search `apps/docs/content/docs` for the feature name and terms for its old behavior. Fix inaccurate pages and their locale siblings in the same PR. If the docs only lack the new behavior, the PR can link a docs follow-up issue.
+- For default-off features in `server/internal/featureflags/keys.go`, leave them out of the docs site and root `README*.md` and explain the omission in the PR. Permanently enabled compatibility flags are exempt. Document the feature across locales in the PR that enables it by default or removes the flag for general availability.
+- Document every new built-in runtime prefix (`MULTICA_<PREFIX>_PATH` and `MULTICA_<PREFIX>_ENDPOINT`) or `MULTICA_<PREFIX>_ARGS` variable in all `apps/docs/content/docs/environment-variables*.mdx`. `apps/docs/lib/env-var-coverage.test.ts` enforces coverage and lists intentional exemptions.
+- New global pre-workspace routes use one word or `/{noun}/{verb}`. For reserved slug changes, edit `server/internal/handler/reserved_slugs.json`, run `pnpm generate:reserved-slugs`, and commit `packages/core/paths/reserved-slugs.ts`.
 
 ## Sharing Rules and Package Boundaries
 
 | Location | Responsibility and constraints |
 | --- | --- |
-| `server/` | Go backend; Chi, sqlc, WebSocket |
-| `packages/core/` | Headless logic, API client, Query hooks, shared Zustand stores. No UI libraries, `react-dom`, `next/*`, or `process.env`. Client persistence goes through `StorageAdapter`; only the default adapter (`platform/storage.ts`) and two tab-scoped `sessionStorage` uses, exception dedupe (`analytics/exception-dedupe.ts`) and theme safe mode (`appearance/safe-mode.ts`), touch Web Storage. Cookies are only for values the server or Next.js proxy reads. Lint enforces the import, `process.env`, and Web Storage rules outside tests (`packages/core/eslint.config.mjs`). |
+| `server/` | Go backend using Chi, sqlc, and WebSocket. |
+| `packages/core/` | Headless logic, API client, Query hooks, and shared Zustand stores. Its [lint config](packages/core/eslint.config.mjs) bans UI libraries, `react-dom`, `next/*`, `process.env`, and direct Web Storage outside tests. Client persistence uses `StorageAdapter`. Web Storage exceptions are the default adapter (`platform/storage.ts`) and tab-scoped `sessionStorage` for exception dedupe (`analytics/exception-dedupe.ts`) and theme safe mode (`appearance/safe-mode.ts`). Cookies are for values read by the server or Next.js proxy. |
 | `packages/ui/` | UI primitives and shared styles. No business logic or `@multica/core` imports. |
-| `packages/views/` | Shared web/desktop pages and business components. No store definitions, `next/*`, or `react-router-dom`; use `NavigationAdapter`, `useNavigation()`, and `<AppLink>`. Lint enforces the store rule outside tests (`packages/views/eslint.config.mjs`). |
-| `apps/web/` | Next.js routes/layouts and web-only UI. Framework APIs stay here; shared navigation adapters live in `apps/web/platform/`. |
-| `apps/desktop/` | Electron and desktop-only UI/state. Application navigation goes through `apps/desktop/src/renderer/src/platform/`. |
-| `apps/mobile/` | Independent Expo/React Native client: owns UI, state, hooks, providers, i18n, build, and release. Shares core types and pure utilities, including platform-independent schemas; runtime imports use the pure module's own subpath, not a barrel that also re-exports hooks or stores (lint-enforced). |
-| `apps/docs/` | Fumadocs documentation site |
+| `packages/views/` | Shared web/desktop pages and business components. Use `NavigationAdapter`, `useNavigation()`, and `<AppLink>` for navigation. No `next/*`, `react-router-dom`, or store definitions. The [lint config](packages/views/eslint.config.mjs) enforces the store rule outside tests. |
+| `apps/web/` | Next.js routes/layouts and web-only UI. Framework APIs stay here. Web navigation adapters live in `apps/web/platform/`. |
+| `apps/desktop/` | Electron and desktop-only UI/state. Navigation uses `apps/desktop/src/renderer/src/platform/`. |
+| `apps/mobile/` | Independent Expo/React Native client. Owns UI, state, hooks, providers, i18n, build, and release. Shares core types, pure utilities, and platform-independent schemas. Import shared runtime values through the pure module's subpath. Lint rejects barrels that also export hooks or stores. |
+| `apps/docs/` | Fumadocs documentation site. |
 
-- Dependency direction is `views -> core + ui`; core and ui remain independent. Shared packages export raw TypeScript compiled by consuming apps.
-- Extract logic used by both web and desktop into the appropriate shared package. Keep framework/Electron APIs in the app layer; inject platform-specific UI through props/slots.
-- Wire shared features into both web routes and the desktop router or overlay. Reuse existing guards/providers such as `DashboardGuard` in `packages/views/layout/`.
-- Each workspace declares its directly imported external dependencies. A dependency declared by two or more workspaces, or already in the `pnpm-workspace.yaml` catalog, uses `catalog:`; CI runs `scripts/check-dependency-catalog.mjs`, whose allowlist records known drift awaiting an upgrade. Mobile is exempt and pins Expo/React Native-aligned versions in its own manifest.
-- This section is the source for the package-boundary table in `apps/docs/content/docs/developers/conventions*.mdx` (every locale); change them together.
-
-## Development and Verification
-
-Use `Makefile`, workspace `package.json` files, and `pnpm-workspace.yaml` for current commands and versions. See [CONTRIBUTING.md](CONTRIBUTING.md) for setup and worktree operations.
-
-- Use the checkout's managed environment: `make up`, `make status`, `make down`. `make down` preserves data; `make destroy` removes the environment and its data.
-- Worktrees share PostgreSQL but have isolated databases/ports. Use the environment scripts and `.env.worktree`; do not copy the main checkout's `.env` or manually create a database through an assumed PostgreSQL instance.
-- Regenerate sqlc with `make sqlc` after SQL changes.
-- Run the narrowest useful checks while iterating, then broaden when risk warrants it. Report what actually ran and any skipped checks.
-
-Run these from the repository root:
-
-| Scope | Checks |
-| --- | --- |
-| Frontend excluding mobile | `pnpm typecheck`, `pnpm lint`, `pnpm test` |
-| `.github/` or `scripts/` | `pnpm test:scripts` (every `scripts/**/*.test.mjs`, including CI path selection and gates), plus `bash scripts/<name>.test.sh` for a shell script you changed |
-| Go backend | `make test` |
-| End-to-end | `pnpm exec playwright test` |
-| Combined web/backend verification | `make check` |
-| Mobile | Commands in [apps/mobile/AGENTS.md](apps/mobile/AGENTS.md#verification) |
-
-Docs-only changes can use link/reference checks and `git diff --check`; state that code tests were not run.
+- `views` depends on `core` and `ui`. Keep `core` and `ui` independent. Consuming apps compile the shared packages' raw TypeScript.
+- Put web/desktop shared logic in the appropriate shared package. Keep framework and Electron APIs in the app layer and inject platform UI via props or slots. Wire shared features into web routes and the desktop router or overlay. Reuse guards and providers such as `DashboardGuard` in `packages/views/layout/`.
+- Declare directly imported external dependencies in each workspace. Use `catalog:` when a dependency is declared by two or more workspaces or already in the `pnpm-workspace.yaml` catalog. [CI checks the catalog](scripts/check-dependency-catalog.mjs) and allowlists known drift. Mobile is exempt and pins Expo/React Native-aligned versions in its own manifest.
+- Keep this table and all locale versions of `apps/docs/content/docs/developers/conventions*.mdx` in sync when package boundaries change.
 
 ## State Rules
 
-- TanStack Query owns API/server data. Zustand owns client state such as filters, drafts, modals, and tab layout; persist only durable preferences/drafts/layout, not server data or ephemeral UI state.
-- Web/desktop shared stores live in `packages/core/`. Desktop platform stores remain in desktop; mobile stores remain in mobile. Do not define stores in `packages/views/`.
-- Desktop tabs in a window share one set of Zustand stores and mount one at a time; a web tab gets its own. State describing how the current page was reached (source list, selection, highlight) must not assume one page: a click that opens a new tab leaves the current page's record intact and still records the target tab's own.
-- On web/desktop, workspace identity is route-driven; platform mirrors exist only for request headers, storage namespaces, and reconnects. React Context is for platform plumbing, not a second server-state store.
-- Among stores, only auth/workspace stores may call `api.*` directly; other server interactions belong in queries/mutations.
-- Workspace-scoped query keys include `wsId`; account-level keys remain account-scoped. Hooks needing workspace context accept `wsId` unless guaranteed to run under its provider.
-- Zustand selectors return stable references; use shallow comparison for allocated objects/arrays.
-- WebSocket events patch or invalidate Query caches, not server payloads in Zustand. Clearing client-owned pointers is allowed with one responder and a self-initiated guard when this client can cause the event.
-- Optimistic field patches require a predictable result, rare failure, trivial rollback, and staying on the current screen. Snapshot before patching, roll back on failure, and invalidate uncertain projections on settle.
-- Create/delete/leave and confirmation flows await the server before navigation or cleanup; do not optimistically delete entities. Exceptions: workspace leave (known debt under Desktop Rules) and mobile inbox mark-read (mobile instructions).
-- When the caller can unmount before the request settles (moving to the next item, closing a dialog or menu), attach toasts and follow-up work to the request promise (`mutateAsync().then(onSuccess, onError)`) or to `useMutation`'s own callbacks, not to per-call `mutate(vars, { onSuccess, onError })` callbacks, which React Query skips once the caller unmounts. Test these flows with the real mutation hook and a mocked API, unmounting the caller before the request settles (`packages/views/inbox/components/use-inbox-snooze.test.tsx`, `packages/views/issues/actions/__tests__/issue-inbox-actions.test.tsx`).
-- Message sends use visible pending state and retry on failure.
+- TanStack Query owns API data. Zustand owns client state such as filters, drafts, modals, and tab layout. Persist only durable preferences, drafts, and layout. Platform stores live in their respective apps.
+- Desktop tabs in one window share Zustand stores and mount one at a time. Web tabs each have their own stores. Keep navigation context (source list, selection, highlight) per destination so opening a tab preserves the source tab's state.
+- On web and desktop, routes own workspace identity. Platform mirrors serve request headers, storage namespaces, and reconnects. Use React Context for platform plumbing.
+- Only auth/workspace stores may call `api.*` directly. Use queries and mutations elsewhere. Include `wsId` in workspace-scoped query keys and keep account-level keys account-scoped. Hooks that need workspace context accept `wsId` unless guaranteed to run under its provider.
+- Return stable references from Zustand selectors. Use shallow comparison for allocated objects and arrays.
+- Patch or invalidate Query caches on WebSocket events. Client-owned pointers may be cleared by one responder, with a guard for events initiated by this client.
+- Optimistically patch fields only when the result is predictable, failure is rare, rollback is trivial, and the caller stays on the current screen. Snapshot before patching, roll back on failure, and invalidate uncertain projections on settle.
+- Await the server before navigation or cleanup in create, delete, leave, and confirmation flows. Delete entities only after server confirmation. Exceptions are [workspace leave](#desktop-rules) and [mobile inbox mark-read](apps/mobile/AGENTS.md#data-layer). Show pending state and allow retries for message sends.
+- If a mutation caller may unmount before settlement, attach toasts and follow-up work to the request promise (`mutateAsync().then(onSuccess, onError)`) or to the `useMutation` options. React Query skips per-call `mutate` callbacks after unmount. Test with the real mutation hook and a mocked API, unmounting the caller before settlement. See `packages/views/inbox/components/use-inbox-snooze.test.tsx` and `packages/views/issues/actions/__tests__/issue-inbox-actions.test.tsx`.
 
-## API Compatibility
+## Web and Desktop
 
-Installed desktop clients may talk to newer backends. Preserve response compatibility at the API boundary.
+### Desktop Rules
 
-- UI-consumed JSON passes through a zod schema and `parseWithFallback`, not an `as T` cast. Web/desktop use `packages/core/api/schema.ts`; mobile uses its own request helpers.
-- Provide defaults for optional fields and fallbacks for unknown server enums. Prefer explicit boolean checks; avoid tying critical affordances to a single backend flag when other contract signals are available.
-- When adding/changing an endpoint, update its schema and malformed-response tests.
+- Use workspace session routes as tab destinations. Put pre-workspace one-shot flows in `WindowOverlay` (`apps/desktop/src/renderer/src/stores/window-overlay-store.ts`). Drop obsolete tab groups to heal stale workspace tabs.
+- Workspace route layouts call `setCurrentWorkspace(slug, uuid)` from `@multica/core/platform` and clear it with `setCurrentWorkspace(null, null)` when leaving workspace context. Cross-workspace navigation uses `switchWorkspace(slug, targetPath)` on the adapter.
+- Workspace leave currently clears and navigates before the response to avoid the `member:removed` race. Keep this exception in `packages/views/settings/components/workspace-tab.tsx` and follow the normal state rules for new flows.
+- Outside the dashboard shell, full-window views mount `<DragStrip />` from `@multica/views/platform` as the first flex child. Interactive controls in the top 48px use `WebkitAppRegion: "no-drag"`.
 
-## Database and Migration Rules
+### Web/Desktop UI Rules
 
-- Do not add foreign keys, cascading deletes, or cascading updates. Validate relationships and clean up dependents in application code, using a transaction when the operation must be atomic.
-- Every migration-created index, including indexes on new tables, uses `CREATE [UNIQUE] INDEX CONCURRENTLY`. Each concurrent index build gets its own single-statement migration file; the runner executes files outside an explicit transaction.
-- Register every concurrent index build in `server/cmd/migrate/main.go` so an interrupted build's INVALID index is dropped before retry: up-direction builds in `concurrentIndexCleanups`, down-direction rebuilds in `concurrentDownIndexCleanups` (version → index name).
-- Before pushing a migration, rebase onto the latest `origin/main`, number it as the current highest prefix plus one, and run `go test ./cmd/migrate ./internal/migrations` from `server/`.
-- A PR's green CI covers only the main it ran against; main can take the same number later without a textual conflict. Right before merging a PR that adds migrations, run `git fetch origin main` and `node scripts/check-migration-numbers.mjs --head <PR head>`. A failing check, or a failing `Migration numbers vs latest main` status on the PR, means renumber first, never merge as is.
-- Conditionally skipped migrations are still recorded in `schema_migrations`. Later DDL touching conditional objects must be idempotent (`IF EXISTS` / `IF NOT EXISTS`); document recovery if the missing object would break runtime behavior.
-
-## Row Lock Order
-
-Task writes and runtime-side paths lock the same `agent`, `agent_runtime`, `workspace`, and `issue` rows; two paths taking a pair in opposite orders with conflicting modes deadlock (MUL-9501).
-
-- Task enqueue order: the `agent` row first, then `lock_task_owner_rows` (migration 284) inside the writing statement takes FOR KEY SHARE on the workspace, issue, and runtime rows. New enqueue paths keep this order.
-- A path that locks `agent_runtime` before `agent` must let that FOR KEY SHARE through. To exclude only UPDATE/DELETE of the runtime, use FOR NO KEY UPDATE (`LockAgentRuntimeForClaimDelivery`, `LockAgentRuntimeForAccessChange`). Use FOR UPDATE (`LockAgentRuntime`) only when new rows must be stopped from referencing the runtime: runtime delete and teardown.
-- A new path that takes these rows in the reverse order ships with a test that forces the interleaving, as `server/internal/handler/chat_send_claim_deadlock_test.go` does.
-- Known, unfixed: runtime delete and teardown (`TeardownRuntime`, the runtime delete handlers, the runtime GC sweeper) take `LockAgentRuntime`, then the agents via `ListUserAgentsByRuntimeForUpdate` — the reverse of enqueue order. It can only deadlock with an enqueue while that runtime is being deleted.
-
-## Backend UUID Rules
-
-In `server/internal/handler/`, distinguish UUID sources before using them in writes:
-
-- UUID-or-human-readable resource params: resolve with loaders such as `loadIssueForUser`, `loadSkillForUser`, `loadAgentForUser`, or `requireDaemonRuntimeAccess`, then write using the resolved `entity.ID`.
-- Pure UUID request input: `parseUUIDOrBadRequest(w, s, fieldName)`; return immediately when `ok=false`.
-- Trusted sqlc/test-fixture round-trips: `parseUUID(s)`, which panics on invalid input.
-- Outside handlers: `util.ParseUUID(s)` and check the error.
-
-Workspace-scoped queries filter by `workspace_id`; membership gates access and `X-Workspace-ID` selects the workspace. Assignees are polymorphic: interpret `assignee_id` together with `assignee_type`.
-
-## Desktop Rules
-
-- Workspace session routes are tab destinations. Pre-workspace one-shot flows (create workspace, accept invite) use `WindowOverlay` in `apps/desktop/src/renderer/src/stores/window-overlay-store.ts`, not new routes. Stale workspace tabs heal by dropping stale tab groups.
-- Workspace route layouts own `setCurrentWorkspace(slug, uuid)` from `@multica/core/platform`; leaving workspace context calls `setCurrentWorkspace(null, null)`.
-- Cross-workspace navigation uses the adapter's `switchWorkspace(slug, targetPath)` flow; do not bypass it with direct router navigation.
-- Workspace leave clears/navigates first to avoid the `member:removed` race; this is known debt in `packages/views/settings/components/workspace-tab.tsx`, not a pattern for new flows.
-- Full-window views outside the dashboard shell mount `<DragStrip />` from `@multica/views/platform` as the first flex child. Interactive controls in the top 48px need `WebkitAppRegion: "no-drag"`.
+- Read the [Button](packages/ui/docs/button.md) and [Dialog](packages/ui/docs/dialog.md) guides when using those components.
+- Before building or reviewing layout-changing interactions, read the [motion guide](packages/ui/docs/motion.md) for tokens, reduced motion, shared primitives, and when to animate. Attach a GIF and the frame-sampling results from `scripts/motion/capture.mjs` to the PR.
+- Prefer existing shadcn/Base UI primitives. Add components with `pnpm ui:add <component>`. For `pnpm ui:add @reui/<name>`, decline overwrite prompts and keep `REUI_LICENSE_KEY` in the environment. Adapt vendored primitives into `packages/ui/components/ui/` and compositions into `packages/views/`.
+- Use `@multica/ui/icons`, including in `ui:add` output. Draw missing icons using the [icon skill](.agents/skills/multica-icons/SKILL.md). Do not substitute inline SVGs or emojis. Proportional-width optical keycap glyphs belong only in `KBD_GLYPHS` in `packages/ui/components/ui/kbd.tsx` for `<Kbd>`.
+- Use the semantic tokens in `packages/ui/styles/` and the role-named typography scale (`--text-*`) from `packages/ui/styles/tokens.css`. Preserve selection on hover and handle overflow, long text, and scrolling. Avoid unnecessary local state and dividers.
+- Build issue links with `paths.issueDetail` and the identifier-based `IssueRouteRef` from `issueRouteRef(issue)`. For a UUID, use `useIssueRouteRef` or `cachedIssueRouteRef` in event handlers. UUID URLs remount the issue page on web when rewritten.
 
 ## UI Copy
 
-- Descriptions are optional and omitted by default. Do not restate titles, labels, values, statuses, or button actions; add help only for a non-obvious choice, constraint, consequence, or next step. A description prop is not a requirement to write a paragraph.
-- Before adding or reviewing copy, follow "UI descriptions" in [conventions.mdx](apps/docs/content/docs/developers/conventions.mdx), and review all supported translations, including mobile's independent copy.
+- Omit descriptions by default. Add one for a non-obvious choice, constraint, consequence, or next step. The title, labels, values, statuses, and actions already provide their own context.
+- Before adding or reviewing copy, follow “UI descriptions” in the [developer conventions](apps/docs/content/docs/developers/conventions.mdx) and review all supported translations, including mobile's independent copy.
 
-## Web/Desktop UI Rules
+## API Compatibility
 
-- For Button and Dialog usage, read `packages/ui/docs/button.md` and `packages/ui/docs/dialog.md`.
-- Before building or reviewing an interaction that changes layout (overlays, expand/collapse, list rows, drag and drop, content switches, selection indicators, value feedback), read `packages/ui/docs/motion.md`: tokens, reduced motion, where not to animate, and the shared primitives. Such a PR attaches a GIF and the frame-sampling results from `scripts/motion/capture.mjs`.
-- Prefer existing shadcn/Base UI primitives. Add components with `pnpm ui:add <component>`.
-- For `pnpm ui:add @reui/<name>`, decline overwrite prompts. Keep `REUI_LICENSE_KEY` in the environment, never in repo files. Adapt vendored primitives into `packages/ui/components/ui/` and compositions into `packages/views/`.
-- Import icons from `@multica/ui/icons`; no icon library is installed. If the icon you need is missing, draw it by following `.agents/skills/multica-icons/SKILL.md`. Do not substitute an inline SVG or an emoji. Rewrite icon imports in `ui:add` output before committing. Exception: proportional-width optical keycap glyphs live exclusively in `KBD_GLYPHS` inside `packages/ui/components/ui/kbd.tsx` and are only for `<Kbd>`.
-- Use shared semantic tokens in `packages/ui/styles/`. Typography uses the role-named `--text-*` scale in `packages/ui/styles/tokens.css`, not Tailwind's default size ramp.
-- Selected states remain identifiable on hover. Handle overflow, long text, and scrolling deliberately; avoid unnecessary local state and dividers.
-- Issue links use the identifier (`MUL-123`): `paths.issueDetail` takes an `IssueRouteRef` from `issueRouteRef(issue)`. With only a UUID, use `useIssueRouteRef` (or `cachedIssueRouteRef` in event handlers). A UUID URL is rewritten to the identifier after load, which mounts the issue page a second time on web.
+Installed desktop clients may talk to newer backends. Keep responses compatible at the API boundary.
+
+- Parse UI-consumed JSON with a Zod schema and `parseWithFallback`. Web/desktop use `packages/core/api/schema.ts` and mobile uses its own request helpers.
+- Default optional fields and handle unknown server enums. Prefer explicit boolean checks and use other available contract signals for critical affordances.
+- Update the schema and malformed-response tests when changing or adding an endpoint.
+
+## Backend
+
+### Database and Migration Rules
+
+- Validate relationships and clean up dependents in application code. Use a transaction for atomic operations. No foreign keys or cascading deletes or updates.
+- Every migration-created index, including on a new table, uses `CREATE [UNIQUE] INDEX CONCURRENTLY`. Put each concurrent build in its own single-statement migration. The runner executes it outside an explicit transaction.
+- Register every concurrent index build in `server/cmd/migrate/main.go` to drop interrupted INVALID builds before retry. Map the version to the index name in `concurrentIndexCleanups` for up migrations and `concurrentDownIndexCleanups` for down migrations.
+- Before pushing a migration, rebase onto the latest `origin/main`, take the highest migration prefix plus one, and run `go test ./cmd/migrate ./internal/migrations` from `server/`.
+- Right before merging a migration PR, run `git fetch origin main` and `node scripts/check-migration-numbers.mjs --head <PR head>`. Main can take the same number even when the PR's previous CI passed. Renumber before merging if the command or the “Migration numbers vs latest main” status fails.
+- Skipped conditional migrations are still recorded in `schema_migrations`. Later DDL on conditional objects must be idempotent (`IF EXISTS` / `IF NOT EXISTS`). Document recovery when a missing object would break runtime behavior.
+
+### Row Lock Order
+
+- Task enqueue takes the `agent` row first. Within the writing statement, `lock_task_owner_rows` then takes `FOR KEY SHARE` on the workspace, issue, and runtime rows. Keep this order for new enqueue paths.
+- Paths locking `agent_runtime` before `agent` must allow that key share lock. To exclude runtime updates or deletes, use `FOR NO KEY UPDATE` (`LockAgentRuntimeForClaimDelivery`, `LockAgentRuntimeForAccessChange`). Reserve `FOR UPDATE` (`LockAgentRuntime`) for runtime delete and teardown, which must block new references.
+- Test a new reverse-order path with a forced interleaving like `server/internal/handler/chat_send_claim_deadlock_test.go`.
+- Runtime delete and teardown (including GC) take `LockAgentRuntime` before `ListUserAgentsByRuntimeForUpdate`. This existing reverse order can deadlock with an enqueue during deletion of that runtime.
+
+### Backend UUID Rules
+
+| Source in `server/internal/handler/` | Handling |
+| --- | --- |
+| UUID-or-human-readable resource parameter | Resolve with a loader such as `loadIssueForUser`, `loadSkillForUser`, `loadAgentForUser`, or `requireDaemonRuntimeAccess`. Write with the resolved `entity.ID`. |
+| UUID-only request input | Call `parseUUIDOrBadRequest(w, s, fieldName)` and return when `ok=false`. |
+| Trusted sqlc or test-fixture round trip | Use `parseUUID(s)`, which panics on invalid input. |
+
+Outside handlers, use `util.ParseUUID(s)` and check the error. Filter workspace-scoped queries by `workspace_id`, gate access by membership, and select the workspace with `X-Workspace-ID`. Interpret `assignee_id` together with `assignee_type`.
 
 ## Testing
 
-- Tests live beside their implementation: shared logic in core, shared components in views, platform wiring in apps, E2E in `e2e/`, Go tests in server. Do not test shared behavior in app suites.
-- Give each behavior one canonical test layer: helper tests own parsing/state matrices; component tests cover wiring, accessibility, happy paths, and named regressions. Prefer a failing regression test before behavioral fixes.
-- DOM-free `.test.ts` files start with `// @vitest-environment node`; do not use it if it would silently switch the code under test to an SSR path.
-- Every workspace with jsdom suites loads `@multica/vitest-setup/web-storage` in its Vitest setup; do not add per-package `localStorage` shims.
-- A test that reads files outside its package and that package's workspace dependencies declares them as `$TURBO_ROOT$/...` in the package's `turbo.json` `tasks.test.inputs`, and in the CI path group that runs it (`.github/ci-paths.json`); otherwise CI replays a cached pass when only those files change. `scripts/check-test-cache-inputs.mjs` enforces this.
-- Views tests must not mock `next/*` or `react-router-dom`. Mock stores with their Zustand callable shape plus `getState`; mock API calls at `@multica/core/api`.
-- E2E setup/teardown uses `TestApiClient`.
-- DB-backed Go tests use `server/internal/testutil` fixtures (`dbfx.Issue`, `dbfx.Task`, `dbfx.Insert`) and `testutil.Call(h, req).Want(status).JSON(&out)`. Keep product assertions and case-specific diagnostics in the test, not fixture helpers.
-- DB-backed Go tests share one database with packages running in parallel. When code under test reads across workspaces (sweeps, outbox scans, GC), assert on your fixture's rows (task state, `pending` / `settled` for your IDs), never on the call's totals or result length.
-- Tests of CI configuration assert invariants a gate cannot see on its own, such as no `continue-on-error` in gated jobs, or behavior derived from the configuration, such as path selection and gate mapping. Do not assert the current text of a step, name, or matrix.
-- Default tests must not resolve or execute user-installed agent CLIs; pass test-created fake or missing executable paths. New default agent commands go in `scripts/agent-cli-command-names.txt`.
-- Only run real-agent smoke tests when explicitly authorized. Gate them behind `agentintegration` and check `MULTICA_RUN_REAL_AGENT_SMOKE=1` before executable lookup/account access. Run the specific test: `(cd server && MULTICA_RUN_REAL_AGENT_SMOKE=1 go test -tags=agentintegration ./pkg/agent -run '<test-name>' -count=1 -v)`.
-
-## Change and Delivery Rules
-
-- Keep changes scoped; reuse existing patterns.
-- Before adding complexity for a speculative or vanishingly unlikely race or security edge case, explain the concrete failure mode, likelihood, and complexity cost to the user and get their buy-in. Do not silently expand scope for theoretical robustness.
-- Do not add internal compatibility shims, dual writes, fallback paths, or legacy adapters unless requested. This does not relax API response compatibility above.
-- Use names, types, and tests to express behavior. Code comments are English and kept for non-obvious rationale and constraints; remove superseded plans and incident narratives when updating code. Preserve tool directives and mixed-version contracts.
-- When a change alters user-visible behavior, a setting, a default, a shortcut, or an entry point, `rg` `apps/docs/content/docs` for the feature's name and the terms of the old behavior; a newly added label is not in the docs yet. In the same PR, update every affected page and its locale siblings (`inbox.mdx`, `inbox.zh.mdx`, ...). Text the change makes wrong is always fixed here; if the docs only lack the new behavior, you may link a docs follow-up issue from the PR description instead. Exception: do not document features gated behind a default-off flag in `server/internal/featureflags/keys.go` (permanently enabled compat keys do not count) in `apps/docs/content/docs/` or root `README*.md`; note why docs were skipped in the PR description instead. When a PR flips a flag to default-on or removes it for general availability, add the docs across all locales in the same PR (content removed earlier can be recovered from the diff of PR #11111).
-- A new built-in runtime prefix (`MULTICA_<PREFIX>_PATH`/`_ENDPOINT`) or `MULTICA_<PREFIX>_ARGS` variable must appear in every `apps/docs/content/docs/environment-variables*.mdx`; `apps/docs/lib/env-var-coverage.test.ts` enforces this, and its exemption list is for runtimes deliberately kept out of the docs.
-- New global pre-workspace routes use a single word or `/{noun}/{verb}`, not hyphenated root names. Update `server/internal/handler/reserved_slugs.json`, run `pnpm generate:reserved-slugs`, and commit `packages/core/paths/reserved-slugs.ts` when changing reserved slugs.
-- Use atomic conventional commits and the repository PR template. Follow the [pull request requirements](CONTRIBUTING.md#pull-request-requirements): Problem, Goal, Proposal (high-level design understandable without much background), Alternatives (optional), and Screenshots. Attach screenshots or a screen recording for UI or interaction changes (missing both means rejection by default). For releases, follow [.github/RELEASING.md](.github/RELEASING.md); default to a patch bump unless specified otherwise.
+- Keep tests beside the implementation. Core tests shared logic, views tests shared components, apps test platform wiring, `e2e/` tests end-to-end flows, and `server/` owns Go tests. Give each behavior one canonical layer. Helper tests cover parsing and state matrices. Component tests cover wiring, accessibility, happy paths, and named regressions. Prefer a failing regression test before fixing behavior.
+- Use `// @vitest-environment node` on DOM-free `.test.ts` files unless it would switch the code under test to SSR. Load `@multica/vitest-setup/web-storage` in every workspace with jsdom suites instead of adding package-local storage shims.
+- When tests read files outside their package and its workspace dependencies, declare them as `$TURBO_ROOT$/...` inputs under `tasks.test.inputs` in the package's `turbo.json` and in its CI path group in `.github/ci-paths.json`. [The cache-input check](scripts/check-test-cache-inputs.mjs) enforces both.
+- In views tests, mock stores with their Zustand callable shape and `getState`. Mock API calls at `@multica/core/api`. Do not mock `next/*` or `react-router-dom` in views tests. E2E setup and teardown use `TestApiClient`.
+- Use DB fixtures from `server/internal/testutil` (`dbfx.Issue`, `dbfx.Task`, `dbfx.Insert`) and `testutil.Call(h, req).Want(status).JSON(&out)`. Keep product assertions and case diagnostics in the test.
+- Go packages test in parallel against one database. When sweeps, outbox scans, or GC read across workspaces, assert on the state of fixture rows by ID. Shared totals and result lengths can change concurrently.
+- CI configuration tests cover invariants a gate cannot observe (such as no `continue-on-error` in gated jobs) or derived behavior such as path selection and gate mapping. Avoid snapshots of step text, names, or matrices.
+- Default tests use intentionally missing paths or test-created executables for agent CLIs. Add new default commands to `scripts/agent-cli-command-names.txt`.
+- Real-agent smoke tests require explicit authorization. Gate them on `agentintegration` and check `MULTICA_RUN_REAL_AGENT_SMOKE=1` before executable lookup or account access. Run only the specific test: `(cd server && MULTICA_RUN_REAL_AGENT_SMOKE=1 go test -tags=agentintegration ./pkg/agent -run '<test-name>' -count=1 -v)`.
 
 ## Public Repository Writing
 
-This repository is public. PR titles and descriptions, commit messages, code comments, tests and fixtures, docs, screenshots, and GitHub issue or PR comments are readable by anyone, and history on `main` is permanent.
+PRs, commits, code comments, tests and fixtures, docs, screenshots, and GitHub issue and PR comments are public. History on `main` is permanent.
 
-- Write them from what a reader of this repository can verify: the code, its behavior, and the published product. Internal context stays in the tracking issue; refer to it only by its key (`MUL-xxx`).
-- State a motive as its effect in the code ("cap monthly app calls per workspace"), or leave it out. Do not include unpublished business detail (prices, plan limits, costs, vendor terms, customers, competitor or marketing analysis, roadmap), production data (user or workspace names, IDs, logs, query results), private repository internals beyond the interface this code consumes, internal hosts or local paths, or who requested or approved the change internally.
-- Security fixes describe the corrected behavior, not how to exploit the old one, its production scope, or how long it was exposed. An exploitable vulnerability whose fix is not deployed goes through [SECURITY.md](SECURITY.md), not a public PR or issue.
-- Squash merges use the PR title and description as the commit message on `main`. Put `Co-authored-by:` trailers that release notes should credit at the end of the description.
-- Before `gh pr create`, `gh pr edit`, or a push, reread the title, description, and commit messages against this section.
+- Describe verifiable code, behavior, and the published product. Keep internal context in the tracking issue and refer to it only by its key (`MUL-xxx`).
+- Leave out unpublished business details, production data, private repository internals beyond the consumed interface, internal hosts and local paths, and the identities of internal requesters or approvers.
+- Describe fixes by the corrected behavior. Keep exploit details and production scope or exposure timelines private. Report an exploitable vulnerability whose fix is undeployed through [SECURITY.md](SECURITY.md).
+- Squash merges use the PR title and description as the commit message. Put credited `Co-authored-by:` trailers at the end of the description.
+- Reread the PR title, description, and commit messages against these rules before publishing or editing.
